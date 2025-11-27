@@ -1,0 +1,7 @@
+# Go build files
+bin/
+*.exe
+*.log
+
+# OS files
+.DS_Store
