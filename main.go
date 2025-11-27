@@ -20,6 +20,17 @@ type Book struct {
 
 var books []Book
 
+// sends a JSON error response
+func writeError(w http.ResponseWriter, status int, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+
+	// send a small JSON object with an "error" field
+	_ = json.NewEncoder(w).Encode(map[string]string{
+		"error": msg,
+	})
+}
+
 func main() {
 	// Seed - the random number generator for IDs
 	rand.Seed(time.Now().UnixNano())
@@ -38,87 +49,119 @@ func main() {
 	log.Fatal(http.ListenAndServe(":8080", nil))
 }
 
-// /books -> GET, POST
+// booksHandler
 func booksHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
 	switch r.Method {
 	case http.MethodGet:
-		// Read all
-		json.NewEncoder(w).Encode(books)
+		// Return all books as JSON
+		if err := json.NewEncoder(w).Encode(books); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to encode books")
+		}
 
 	case http.MethodPost:
-		// Create
+		// Create a new book
 		var b Book
 		if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+			writeError(w, http.StatusBadRequest, "invalid JSON body")
 			return
 		}
 
-		b.ID = rand.Intn(1000000) // random ID
+		// Basic validation
+		if strings.TrimSpace(b.Title) == "" || strings.TrimSpace(b.Author) == "" {
+			writeError(w, http.StatusBadRequest, "title and author are required")
+			return
+		}
+
+		// Assign random ID
+		b.ID = rand.Intn(1_000_000)
 		books = append(books, b)
 
 		w.WriteHeader(http.StatusCreated)
-		json.NewEncoder(w).Encode(b)
+		if err := json.NewEncoder(w).Encode(b); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to encode created book")
+		}
 
 	default:
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed on /books")
 	}
 }
 
-// /books/{id} -> GET, PUT, DELETE
+// bookHandler handles:
+//   - GET    /books/{id} -> get one book
+//   - PUT    /books/{id} -> update a book
+//   - DELETE /books/{id} -> delete a book
 func bookHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
-	// Extract ID from URL
+	// Extract ID from URL: /books/123 -> "123"
 	idStr := strings.TrimPrefix(r.URL.Path, "/books/")
+	if idStr == "" {
+		writeError(w, http.StatusBadRequest, "missing book id in URL")
+		return
+	}
+
 	id, err := strconv.Atoi(idStr)
 	if err != nil {
-		http.Error(w, "invalid id", http.StatusBadRequest)
+		writeError(w, http.StatusBadRequest, "invalid book id")
 		return
 	}
 
 	switch r.Method {
 	case http.MethodGet:
-		// Read one
+		// Find and return one book
 		for _, b := range books {
 			if b.ID == id {
-				json.NewEncoder(w).Encode(b)
+				if err := json.NewEncoder(w).Encode(b); err != nil {
+					writeError(w, http.StatusInternalServerError, "failed to encode book")
+				}
 				return
 			}
 		}
-		http.NotFound(w, r)
+		writeError(w, http.StatusNotFound, "book not found")
 
 	case http.MethodPut:
-		// Update
+		// Update an existing book
 		var updated Book
 		if err := json.NewDecoder(r.Body).Decode(&updated); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+			writeError(w, http.StatusBadRequest, "invalid JSON body")
+			return
+		}
+
+		// Basic validation
+		if strings.TrimSpace(updated.Title) == "" || strings.TrimSpace(updated.Author) == "" {
+			writeError(w, http.StatusBadRequest, "title and author are required")
 			return
 		}
 
 		for i, b := range books {
 			if b.ID == id {
-				updated.ID = b.ID // keep the same ID
+				// Keep the same ID, update title/author
+				updated.ID = b.ID
 				books[i] = updated
-				json.NewEncoder(w).Encode(updated)
+
+				if err := json.NewEncoder(w).Encode(updated); err != nil {
+					writeError(w, http.StatusInternalServerError, "failed to encode updated book")
+				}
 				return
 			}
 		}
-		http.NotFound(w, r)
+		writeError(w, http.StatusNotFound, "book not found")
 
 	case http.MethodDelete:
-		// Delete
+		// Delete a book
 		for i, b := range books {
 			if b.ID == id {
+				// Remove element at index i
 				books = append(books[:i], books[i+1:]...)
-				w.WriteHeader(http.StatusNoContent)
+				w.WriteHeader(http.StatusNoContent) 
 				return
 			}
 		}
-		http.NotFound(w, r)
+		writeError(w, http.StatusNotFound, "book not found")
 
 	default:
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed on /books/{id}")
 	}
 }
